@@ -190,17 +190,20 @@ enrich された内部通信は、そのまま可視化にも使えます。NetO
 
 同じ「コンテナのネットワークを見る」でも、クラウドのマネージド監視は粒度が異なります。AWS ECS の Container Insights が集めるネットワークメトリクスは `NetworkRxBytes` と `NetworkTxBytes` で、[タスク/サービス/クラスタ単位の送受信バイト合計](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Container-Insights-metrics-ECS.html)であり、Docker runtime から取得されます。通信相手の IP・ポート・コネクションは含みません。これは本記事の前半で触れた cAdvisor / metrics-server と同じ「合計は分かるが相手は分からない」層です。
 
-AWS で通信相手まで見たい場合は VPC Flow Logs が該当し、ENI 単位で [5 タプル(srcaddr / dstaddr / srcport / dstport / protocol と packets / bytes)](https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html)を記録できます。`awsvpc` ネットワークモードのタスクはタスクごとに ENI を持つため、これで「タスク → 相手 IP:ポート」までは追えます。ただし ECS のタスク名などでの enrich は自前で行う必要があり、集計はおよそ 1 分粒度、TCP RTT や同一 ENI 内の通信は対象外です。観測レイヤも Pod の veth ではなく VPC/ENI です。
+AWS で通信相手まで見たい場合は VPC Flow Logs が該当し、ENI 単位で [5 タプル(srcaddr / dstaddr / srcport / dstport / protocol と packets / bytes)](https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html)を記録できます。`awsvpc` ネットワークモードのタスクはタスクごとに ENI を持つため、これで「タスク → 相手 IP:ポート」までは追えます。ただし ECS のタスク名などでの enrich は自前で行う必要があり、集計はおよそ 1 分粒度で、TCP RTT は対象外です。観測レイヤも Pod の veth ではなく VPC/ENI です。
+
+EKS(VPC CNI)の Pod も VPC の IP アドレスを持つので、別のノードにある Pod 同士の通信は、両方のノードの ENI で記録されます。Pod の IP はノードの ENI のセカンダリ IP なので、`dstaddr` にはノードのプライマリ IP が入り、[Pod の IP は `pkt-dstaddr` で取ります](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-limitations.html)。一方、同じノードにある Pod 同士の通信はノードの中の仮想ブリッジで処理されて ENI を通らないため、[VPC Flow Logs には記録されません](https://aws.amazon.com/blogs/networking-and-content-delivery/using-vpc-flow-logs-to-capture-and-query-eks-network-communications/)。この説明は 2020 年の AWS 公式ブログによるもので、VPC のユーザーガイドには記載がありません。
 
 | 観点 | ECS Container Insights | VPC Flow Logs | NetObserv(eBPF) |
 |---|---|---|---|
 | 通信相手の IP:ポート | 持たない(合計バイトのみ) | 持つ(5 タプル) | 持つ |
 | 向き・プロトコル | 持たない | 持つ | 持つ |
 | TCP RTT / L4 詳細 | 持たない | 持たない | 持つ |
-| コンテナ/Pod の意味づけ | タスク/サービスで集計 | 自前で ENI と対応付け | K8s enrich で自動 |
+| コンテナ/Pod の意味づけ | タスク/サービスで集計 | 自前で ENI・IP と対応付け | K8s enrich で自動 |
+| 同じノードの Pod 同士の通信 | 持たない | 記録されない(ENI を通らない) | 持つ |
 | 観測レイヤ | Docker runtime の集計値 | VPC / ENI | Pod の veth(TC/tcx) |
 
-出典: [Container Insights ECS metrics](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Container-Insights-metrics-ECS.html) / [VPC flow log records](https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html)
+出典: [Container Insights ECS metrics](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Container-Insights-metrics-ECS.html) / [VPC flow log records](https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html) / [Flow log limitations](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-limitations.html) / [Using VPC Flow Logs to capture and query EKS network communications](https://aws.amazon.com/blogs/networking-and-content-delivery/using-vpc-flow-logs-to-capture-and-query-eks-network-communications/)
 
 なお eBPF flow はノードのカーネルにエージェントを常駐させる方式のため、ホスト(カーネル)を管理できる環境が前提になります。今回のような自前ノードや EC2 起動タイプでは載せられますが、ホストを管理しないマネージドなデータプレーンでは同じ方式は使えず、VPC Flow Logs 側に寄せることになります。
 
@@ -219,4 +222,7 @@ AWS で通信相手まで見たい場合は VPC Flow Logs が該当し、ENI 単
 - [Tailscale: DERP servers](https://tailscale.com/kb/1232/derp-servers)
 - [Tailscale blog: How NAT traversal works](https://tailscale.com/blog/how-nat-traversal-works)
 - [IANA: Protocol Numbers](https://www.iana.org/assignments/protocol-numbers/protocol-numbers.xhtml)
+- [Amazon VPC: Flow log records](https://docs.aws.amazon.com/vpc/latest/userguide/flow-log-records.html)
+- [Amazon VPC: Flow log limitations](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs-limitations.html)
+- [AWS blog: Using VPC Flow Logs to capture and query EKS network communications](https://aws.amazon.com/blogs/networking-and-content-delivery/using-vpc-flow-logs-to-capture-and-query-eks-network-communications/)
 - 検証時の構成ファイル: [netobserv（overlay と検証フィクスチャ）](https://github.com/shinichitazawa/k8s-deploy-public/tree/main/netobserv)（[k8s-deploy-public](https://github.com/shinichitazawa/k8s-deploy-public) の main 時点。環境固有値はダミーに置換済み）
