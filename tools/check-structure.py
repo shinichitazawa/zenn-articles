@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """構成チェック: articles/*.md の必須要素を機械的に確かめる。
 
-CLAUDE.md と zenn-article skill が課している次を見る。
+AGENTS.md と zenn-article skill が課している次を見る。
 
   - H1 を書かない(front-matter の title: が H1 になる)
   - `## はじめに` / `## まとめ` / `## 参考` がある(`## 参考リンク` ではない)

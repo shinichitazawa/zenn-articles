@@ -4,5 +4,3 @@ node_modules/
 *.swp
 *.swo
 
-# Claude Code internal guideline (not for public)
-CLAUDE.md
